@@ -1,45 +1,84 @@
 from dotenv import load_dotenv
 load_dotenv()
 
-import streamlit as st
-from langchain.prompts import ChatPromptTemplate
+from langchain.vectorstores import Chroma
+from langchain.indexes.vectorstore import VectorStoreIndexWrapper
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_community.document_loaders import PyPDFLoader
+from langchain.text_splitter import CharacterTextSplitter
+from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_openai import ChatOpenAI
+import streamlit as st
+# import cassio
+# import os
 
-# Initialize the LLM
-llm = ChatOpenAI(model="gpt-3.5-turbo")  # Replace with your LLM initialization
+st.title("LangChain - AI Assistant")
+st.header("Welcome to LangChain PDF Reader Assistant")
 
-st.title("Q&A AI Assistant")
-st.header("Ask me anything")
+query = st.text_input("Enter your query: ")
 
-# Input field for the question
-question = st.text_input("Enter your question")
+# READ THE PDF
 
-def chat_llm(question):
-    # Define the message template
-    message = [
-        ("system", "You are an AI assistant that helps users with their questions."),
-        ("human", f"{question}")
-    ]
+pdf = PyPDFLoader("Uni of Dundee (Final Project Selection).pdf")
+load_pdf = pdf.load()
+
+# print(load_pdf)
+
+# chunk  the pdf
+text_splitter = CharacterTextSplitter(chunk_size=1000, chunk_overlap=0)
+docs = text_splitter.split_documents(load_pdf)
+
+
+# print(docs[0].page_content)
+
+embending = OpenAIEmbeddings(
+    model="text-embedding-ada-002",
+)
+
+# create a vector store (chroma)
+vector_store = Chroma.from_documents(
+    docs, embending, persist_directory="db/chroma_store"
+)  
+
+# load the vector store 
+vector_store = Chroma(persist_directory="db/chroma_store", embedding_function=embending)
+
+# query = input("Enter your query: ")
+
+retriever = vector_store.as_retriever(
+    search_type="similarity",
+    search_kwargs={"k": 30},
+)
+
+relavant_docs = retriever.invoke(query)
+
+message = [
+   ( "system", f"""You are a helpful assistant that answers questions based on the provided documents. If you don't know the answer, just say that you don't know.
     
-    # Initialize the output parser
-    output_parser = StrOutputParser()
-    
-    # Create the chat prompt
-    chat = ChatPromptTemplate.from_messages(message)
-    
-    # Create the chain
-    chain = chat | llm | output_parser
-    
-    # Run the chain
-    response = chain.invoke({"question": question})
-    
-    return response
+    {[doc.page_content for doc in relavant_docs]}
+    """),
+    ("human", "{query}")
+]
 
-# Button to submit the question
+chat_prompt = ChatPromptTemplate.from_messages(message)
 
-submit = st.button("Ask")
-if submit:
-    if question:
-        response = chat_llm(question)
+chat = ChatOpenAI(
+    model="gpt-3.5-turbo",
+    temperature=0
+)
+
+str = StrOutputParser()
+
+chain = chat_prompt | chat | str
+
+response = chain.invoke({"query": query})
+
+print(response)
+
+btn = st.button("Ask me a question")
+
+if btn:
+    if query:
         st.write(response)
+    else:
+        st.write("Please enter a query")
